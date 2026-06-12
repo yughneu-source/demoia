@@ -1,7 +1,26 @@
 import React, { useState } from 'react';
-import { Table, Input, Button, Space, Tag, Modal, Form, Select, InputNumber, message, Popconfirm, Drawer, Descriptions } from 'antd';
+import { Table, Input, Button, Space, Tag, Modal, Form, Select, InputNumber, message, Popconfirm, Drawer, Descriptions, Upload, Image } from 'antd';
+import { UploadOutlined, DownloadOutlined, BarcodeOutlined } from '@ant-design/icons';
 import http from '../api/http';
-import { useTable, useOptions, fmtMoney } from '../components/hooks';
+import { useTable, useOptions, fmtMoney, downloadCsv, parseCsv } from '../components/hooks';
+import BarcodePrint from '../components/BarcodePrint.jsx';
+
+// 图片压缩为最长边320的jpeg base64
+function compressImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new window.Image();
+    img.onload = () => {
+      const scale = Math.min(1, 320 / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
 
 export default function Products() {
   const { data, loading, pagination, search, load } = useTable('/products');
@@ -12,21 +31,44 @@ export default function Products() {
   const [categoryId, setCategoryId] = useState();
   const [editing, setEditing] = useState(null);   // null | {} 新增 | 商品对象
   const [detail, setDetail] = useState(null);
+  const [barcodeProduct, setBarcodeProduct] = useState(null);
+  const [image, setImage] = useState('');
+  const [importing, setImporting] = useState(false);
   const [form] = Form.useForm();
+
+  const doImport = async (file) => {
+    setImporting(true);
+    try {
+      const rows = parseCsv(await file.text());
+      if (!rows.length) return message.warning('文件无有效数据，表头需含: 货号,品名(可选: 分类,单位,零售价,批发价,大客户价,成本价,颜色,尺码,库存下限,备注; 颜色尺码用|分隔)');
+      const res = await http.post('/products/import', { rows });
+      Modal.info({
+        title: '导入完成',
+        content: <div>新建 {res.created} 款，跳过已存在 {res.skipped} 款{res.errors?.length > 0 && <div style={{ color: '#cf1322' }}>{res.errors.join('；')}</div>}</div>,
+      });
+      load();
+    } finally {
+      setImporting(false);
+    }
+    return false;
+  };
 
   const openEdit = async (record) => {
     if (record) {
       const full = await http.get(`/products/${record.id}`);
       form.setFieldsValue({ ...full, colors: [...new Set(full.skus.map((s) => s.color).filter(Boolean))], sizes: [...new Set(full.skus.map((s) => s.size).filter(Boolean))] });
+      setImage(full.image || '');
       setEditing(full);
     } else {
       form.resetFields();
+      setImage('');
       setEditing({});
     }
   };
 
   const save = async () => {
     const vals = await form.validateFields();
+    vals.image = image;
     if (editing.id) {
       await http.put(`/products/${editing.id}`, vals);
       message.success('已保存（新增颜色/尺码会补建SKU，原SKU保留）');
@@ -55,10 +97,15 @@ export default function Products() {
           options={categories.map((c) => ({ value: c.id, label: c.name }))} />
         <Button type="primary" onClick={() => search({ keyword, category_id: categoryId })}>查询</Button>
         <Button onClick={() => openEdit(null)}>+ 新增商品</Button>
+        <Upload accept=".csv" showUploadList={false} beforeUpload={doImport}>
+          <Button icon={<UploadOutlined />} loading={importing}>导入CSV</Button>
+        </Upload>
+        <Button icon={<DownloadOutlined />} onClick={() => downloadCsv('/export/products', { _filename: '商品资料' })}>导出CSV</Button>
       </Space>
       <Table
         rowKey="id" size="small" loading={loading} dataSource={data.rows} pagination={pagination}
         columns={[
+          { title: '图片', dataIndex: 'image', width: 56, render: (v) => v ? <Image src={v} width={36} height={36} style={{ objectFit: 'cover', borderRadius: 4 }} /> : <span style={{ color: '#ccc' }}>无</span> },
           { title: '货号', dataIndex: 'code', render: (v, r) => <a onClick={() => showDetail(r)}>{v}</a> },
           { title: '品名', dataIndex: 'name', ellipsis: true },
           { title: '分类', dataIndex: 'category_name', render: (v) => v || '-' },
@@ -76,6 +123,7 @@ export default function Products() {
             render: (_, r) => (
               <Space>
                 <a onClick={() => openEdit(r)}>编辑</a>
+                <a onClick={async () => setBarcodeProduct(await http.get(`/products/${r.id}`))} title="打印条码标签"><BarcodeOutlined /></a>
                 <Popconfirm title="确定删除该商品？（有单据的商品不可删）" onConfirm={() => remove(r.id)}><a style={{ color: '#cf1322' }}>删除</a></Popconfirm>
               </Space>
             ),
@@ -106,9 +154,20 @@ export default function Products() {
             <Form.Item name="max_stock" label="库存上限预警"><InputNumber min={0} style={{ width: 120 }} /></Form.Item>
             {editing?.id && <Form.Item name="status" label="状态" initialValue={1}><Select style={{ width: 100 }} options={[{ value: 1, label: '在售' }, { value: 0, label: '停用' }]} /></Form.Item>}
           </Space>
+          <Form.Item label="商品图片">
+            <Space align="start">
+              {image && <Image src={image} width={64} height={64} style={{ objectFit: 'cover', borderRadius: 4 }} />}
+              <Upload accept="image/*" showUploadList={false}
+                beforeUpload={async (f) => { setImage(await compressImage(f)); return false; }}>
+                <Button icon={<UploadOutlined />}>{image ? '更换图片' : '上传图片'}</Button>
+              </Upload>
+              {image && <Button onClick={() => setImage('')}>移除</Button>}
+            </Space>
+          </Form.Item>
           <Form.Item name="remark" label="备注"><Input.TextArea rows={2} /></Form.Item>
         </Form>
       </Modal>
+      <BarcodePrint product={barcodeProduct} open={!!barcodeProduct} onClose={() => setBarcodeProduct(null)} />
 
       <Drawer title={detail && `${detail.code} ${detail.name}`} open={!!detail} onClose={() => setDetail(null)} width={620}>
         {detail && (

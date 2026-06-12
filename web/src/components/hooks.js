@@ -42,6 +42,43 @@ export function useOptions(url) {
 }
 
 export const fmtMoney = (n) => `¥${Number(n || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// 带鉴权下载CSV
+export async function downloadCsv(url, params = {}) {
+  const res = await http.get(url, { params, responseType: 'blob' });
+  const blob = res instanceof Blob ? res : new Blob([res]);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (params._filename || url.split('/').pop()) + '.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// 简易CSV解析(支持引号转义), 返回对象数组(首行为表头)
+export function parseCsv(text) {
+  const rows = [];
+  let cur = [''], inQ = false, row = cur;
+  const s = text.replace(/^﻿/, '');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inQ) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') { row[row.length - 1] += '"'; i++; }
+        else inQ = false;
+      } else row[row.length - 1] += ch;
+    } else if (ch === '"') inQ = true;
+    else if (ch === ',') row.push('');
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && s[i + 1] === '\n') i++;
+      rows.push(row);
+      row = [''];
+    } else row[row.length - 1] += ch;
+  }
+  if (row.length > 1 || row[0] !== '') rows.push(row);
+  const headers = rows.shift() || [];
+  return rows.filter((r) => r.some((c) => c.trim() !== ''))
+    .map((r) => Object.fromEntries(headers.map((h, i) => [h.trim(), (r[i] || '').trim()])));
+}
 export const LEVELS = { retail: '零售客户', wholesale: '批发客户', vip: '大客户' };
 export const PRICE_FIELD = { retail: 'retail_price', wholesale: 'wholesale_price', vip: 'vip_price' };
 export const ROLES = { admin: '老板(管理员)', manager: '店长', clerk: '店员' };

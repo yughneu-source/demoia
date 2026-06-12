@@ -19,6 +19,7 @@ const MENUS = [
       { key: '/sale/list', label: '销货单据' },
       { key: '/sale/return', label: '销售退货' },
       { key: '/sale/return-list', label: '退货单据' },
+      { key: '/sale/backorders', label: '欠货管理' },
     ],
   },
   {
@@ -75,6 +76,7 @@ const MENUS = [
       { key: '/settings/users', label: '员工管理' },
       { key: '/settings/warehouses', label: '仓库管理' },
       { key: '/settings/shop', label: '店铺设置' },
+      { key: '/settings/oplogs', label: '操作日志' },
     ],
   },
 ];

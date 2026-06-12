@@ -1,11 +1,11 @@
 import { Router } from 'express';
-import { db, tx, genNo, moveStock, changeAccountBalance } from '../db.js';
+import { db, tx, genNo, moveStock, changeAccountBalance, logOp } from '../db.js';
 import { permRequired } from '../auth.js';
 
 const r = Router();
 
 // stockDir: 库存方向; moneyDir: 资金账户方向; debtDir: 往来欠款方向(客户欠我/我欠供应商, 退货为冲减)
-const TYPES = {
+export const TYPES = {
   sale:            { perm: 'sale',     stockDir: -1, partner: 'customers', moneyDir: 1,  debtDir: 1 },
   sale_return:     { perm: 'sale',     stockDir: 1,  partner: 'customers', moneyDir: -1, debtDir: -1 },
   purchase:        { perm: 'purchase', stockDir: 1,  partner: 'suppliers', moneyDir: -1, debtDir: 1 },
@@ -14,20 +14,14 @@ const TYPES = {
 
 function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 
-// 开单(通用): items: [{sku_id, qty, price}]
-r.post('/:type', (req, res, next) => {
-  const cfg = TYPES[req.params.type];
-  if (!cfg) return res.status(404).json({ message: '单据类型错误' });
-  permRequired(cfg.perm)(req, res, next);
-}, (req, res) => {
-  const type = req.params.type;
+// 开单核心逻辑(销售/采购/退货通用, 供路由与欠货交货复用; 需在事务内调用)
+export function createBizOrder(type, body, userId) {
   const cfg = TYPES[type];
-  const { partner_id, warehouse_id, items, discount_amount = 0, paid_amount = 0, account_id, remark = '' } = req.body || {};
-  if (!warehouse_id) return res.status(400).json({ message: '请选择仓库' });
-  if (!Array.isArray(items) || !items.length) return res.status(400).json({ message: '请添加商品明细' });
-  if (type.startsWith('purchase') && !partner_id) return res.status(400).json({ message: '请选择供应商' });
-
-  const result = tx(() => {
+  const { partner_id, warehouse_id, items, discount_amount = 0, paid_amount = 0, account_id, remark = '' } = body || {};
+  if (!warehouse_id) throw Object.assign(new Error('请选择仓库'), { status: 400 });
+  if (!Array.isArray(items) || !items.length) throw Object.assign(new Error('请添加商品明细'), { status: 400 });
+  if (type.startsWith('purchase') && !partner_id) throw Object.assign(new Error('请选择供应商'), { status: 400 });
+  {
     const orderNo = genNo(type);
     let totalQty = 0, totalAmount = 0, totalCost = 0;
     const lineRows = [];
@@ -54,7 +48,7 @@ r.post('/:type', (req, res, next) => {
     const info = db.prepare(`INSERT INTO biz_orders
       (order_no, type, partner_id, warehouse_id, user_id, total_qty, total_amount, discount_amount, final_amount, paid_amount, debt_amount, total_cost, account_id, remark)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(orderNo, type, partner_id || null, warehouse_id, req.user.id, totalQty, totalAmount,
+      .run(orderNo, type, partner_id || null, warehouse_id, userId, totalQty, totalAmount,
         round2(discount_amount), finalAmount, paid, debt, totalCost, account_id || null, remark);
     const orderId = info.lastInsertRowid;
 
@@ -87,7 +81,17 @@ r.post('/:type', (req, res, next) => {
       db.prepare(`UPDATE ${cfg.partner} SET debt = debt + ? WHERE id=?`).run(cfg.debtDir * debt, partner_id);
     }
     return { id: orderId, order_no: orderNo };
-  });
+  }
+}
+
+// 开单(通用): items: [{sku_id, qty, price}]
+r.post('/:type', (req, res, next) => {
+  const cfg = TYPES[req.params.type];
+  if (!cfg) return res.status(404).json({ message: '单据类型错误' });
+  permRequired(cfg.perm)(req, res, next);
+}, (req, res) => {
+  const result = tx(() => createBizOrder(req.params.type, req.body, req.user.id));
+  logOp(req.user.id, `开单:${req.params.type}`, result.order_no);
   res.json(result);
 });
 
@@ -152,6 +156,7 @@ r.post('/void/:id', (req, res, next) => {
     }
     db.prepare('UPDATE biz_orders SET status=0 WHERE id=?').run(order.id);
   });
+  logOp(req.user.id, '作废单据', order.order_no);
   res.json({ ok: true });
 });
 

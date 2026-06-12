@@ -21,6 +21,8 @@ import Movers from './pages/Movers.jsx';
 import Users from './pages/Users.jsx';
 import Warehouses from './pages/Warehouses.jsx';
 import ShopSettings from './pages/ShopSettings.jsx';
+import Backorders from './pages/Backorders.jsx';
+import OpLogs from './pages/OpLogs.jsx';
 
 function RequireAuth({ children }) {
   return localStorage.getItem('token') ? children : <Navigate to="/login" replace />;
@@ -37,6 +39,7 @@ export default function App() {
           <Route path="sale/list" element={<OrderList key="sale" type="sale" />} />
           <Route path="sale/return" element={<OrderForm key="sale_return" type="sale_return" />} />
           <Route path="sale/return-list" element={<OrderList key="sale_return" type="sale_return" />} />
+          <Route path="sale/backorders" element={<Backorders />} />
           <Route path="purchase/new" element={<OrderForm key="purchase" type="purchase" />} />
           <Route path="purchase/list" element={<OrderList key="purchase" type="purchase" />} />
           <Route path="purchase/return" element={<OrderForm key="purchase_return" type="purchase_return" />} />
@@ -58,6 +61,7 @@ export default function App() {
           <Route path="settings/users" element={<Users />} />
           <Route path="settings/warehouses" element={<Warehouses />} />
           <Route path="settings/shop" element={<ShopSettings />} />
+          <Route path="settings/oplogs" element={<OpLogs />} />
         </Route>
       </Routes>
     </BrowserRouter>

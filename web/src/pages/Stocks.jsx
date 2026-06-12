@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Table, Input, Select, Button, Space, Checkbox } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import http from '../api/http';
-import { useTable, useOptions, fmtMoney } from '../components/hooks';
+import { useTable, useOptions, fmtMoney, downloadCsv } from '../components/hooks';
 
 export default function Stocks() {
   const [sp] = useSearchParams();
@@ -38,6 +39,7 @@ export default function Stocks() {
           options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
         <Checkbox checked={onlyWarning} onChange={(e) => setOnlyWarning(e.target.checked)}>仅看预警</Checkbox>
         <Button type="primary" onClick={doSearch}>查询</Button>
+        <Button icon={<DownloadOutlined />} onClick={() => downloadCsv('/export/stocks', { _filename: '库存明细' })}>导出</Button>
         {data.summary && user.role !== 'clerk' && (
           <span style={{ color: '#999' }}>合计: <b>{data.summary.qty}</b> 件 / 成本 <b style={{ color: '#cf1322' }}>{fmtMoney(data.summary.cost)}</b></span>
         )}

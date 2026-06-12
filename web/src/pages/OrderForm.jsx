@@ -1,8 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Card, Select, Input, InputNumber, Button, Table, Modal, message, Row, Col, Space, Tag, Descriptions, AutoComplete,
+  Card, Select, Input, InputNumber, Button, Table, Modal, message, Row, Col, Space, Tag, Descriptions, AutoComplete, Dropdown, Badge,
 } from 'antd';
-import { SearchOutlined, DeleteOutlined, PrinterOutlined } from '@ant-design/icons';
+import { SearchOutlined, DeleteOutlined, PrinterOutlined, PauseCircleOutlined } from '@ant-design/icons';
 import http from '../api/http';
 import { useOptions, fmtMoney, PRICE_FIELD } from '../components/hooks';
 
@@ -92,6 +92,31 @@ export default function OrderForm({ type }) {
   const [doneOrder, setDoneOrder] = useState(null);
   const searchRef = useRef('');
 
+  // 挂单/取单: 暂存当前单据到本地, 接待下一位客户后可取回
+  const draftsKey = `syt-drafts-${type}`;
+  const [drafts, setDrafts] = useState(() => JSON.parse(localStorage.getItem(draftsKey) || '[]'));
+  const saveDrafts = (next) => { setDrafts(next); localStorage.setItem(draftsKey, JSON.stringify(next)); };
+
+  const holdOrder = () => {
+    if (!lines.length) return message.warning('当前没有明细，无需挂单');
+    const draft = {
+      id: Date.now(),
+      time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+      partnerId, warehouseId, accountId, lines, discount, paid, remark,
+      summary: `${lines.length}款${lines.reduce((a, l) => a + l.qty, 0)}件`,
+    };
+    saveDrafts([draft, ...drafts].slice(0, 20));
+    setLines([]); setDiscount(0); setPaid(null); setRemark(''); setPartnerId(undefined);
+    message.success('已挂单，可从「取单」恢复');
+  };
+
+  const pickDraft = (draft) => {
+    if (lines.length) return message.warning('请先提交或挂起当前单据');
+    setPartnerId(draft.partnerId); setWarehouseId(draft.warehouseId); setAccountId(draft.accountId);
+    setLines(draft.lines); setDiscount(draft.discount); setPaid(draft.paid); setRemark(draft.remark);
+    saveDrafts(drafts.filter((d) => d.id !== draft.id));
+  };
+
   const partnerRows = partners.rows || [];
   const partner = partnerRows.find((p) => p.id === partnerId);
   // 销售按客户等级取价, 采购按成本价
@@ -176,7 +201,22 @@ export default function OrderForm({ type }) {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>{meta.title}</h2>
+      <Space style={{ marginBottom: 8 }}>
+        <h2 style={{ margin: 0 }}>{meta.title}</h2>
+        <Button icon={<PauseCircleOutlined />} onClick={holdOrder}>挂单</Button>
+        <Dropdown
+          disabled={!drafts.length}
+          menu={{
+            items: drafts.map((d) => ({
+              key: d.id,
+              label: `${d.time} ${d.summary}${d.remark ? ' · ' + d.remark : ''}`,
+              onClick: () => pickDraft(d),
+            })),
+          }}
+        >
+          <Badge count={drafts.length} size="small"><Button>取单</Button></Badge>
+        </Dropdown>
+      </Space>
       <Row gutter={12} style={{ marginBottom: 12 }}>
         <Col span={6}>
           <Select

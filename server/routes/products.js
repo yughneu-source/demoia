@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, tx } from '../db.js';
+import { db, tx, logOp } from '../db.js';
 import { permRequired } from '../auth.js';
 
 const r = Router();
@@ -46,7 +46,7 @@ r.get('/:id', permRequired('product:read'), (req, res) => {
 r.get('/sku/search', permRequired('product:read'), (req, res) => {
   const { keyword = '', warehouse_id = 0 } = req.query;
   const rows = db.prepare(`
-    SELECT k.id AS sku_id, k.color, k.size, k.barcode, p.id AS product_id, p.code, p.name, p.unit,
+    SELECT k.id AS sku_id, k.color, k.size, k.barcode, p.id AS product_id, p.code, p.name, p.unit, p.image,
       p.retail_price, p.wholesale_price, p.vip_price, p.cost_price,
       COALESCE((SELECT qty FROM stocks WHERE sku_id=k.id AND warehouse_id=?), 0) AS stock
     FROM product_skus k JOIN products p ON p.id=k.product_id
@@ -61,39 +61,82 @@ function validateProduct(body) {
   if (!code || !name) throw Object.assign(new Error('货号和品名必填'), { status: 400 });
 }
 
+// 商品创建核心(新增/导入共用, 需在事务内调用)
+function insertProduct(body) {
+  validateProduct(body);
+  const { code, name, category_id, unit, brand, season, retail_price, wholesale_price, vip_price, cost_price,
+    min_stock, max_stock, remark, image, colors = [''], sizes = [''] } = body;
+  const info = db.prepare(`INSERT INTO products
+    (code, name, category_id, unit, brand, season, retail_price, wholesale_price, vip_price, cost_price, min_stock, max_stock, remark, image)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(code, name, Number(category_id) || 0, unit || '件', brand || '', season || '',
+      Number(retail_price) || 0, Number(wholesale_price) || 0, Number(vip_price) || 0, Number(cost_price) || 0,
+      Number(min_stock) || 0, Number(max_stock) || 0, remark || '', image || '');
+  const pid = info.lastInsertRowid;
+  const ins = db.prepare('INSERT INTO product_skus (product_id, color, size, barcode) VALUES (?,?,?,?)');
+  const cs = colors.length ? colors : [''];
+  const ss = sizes.length ? sizes : [''];
+  for (const c of cs) for (const s of ss) ins.run(pid, c, s, `${code}${c ? '-' + c : ''}${s ? '-' + s : ''}`);
+  return pid;
+}
+
 // 新增商品(含SKU矩阵: colors[] × sizes[])
 r.post('/', permRequired('product'), (req, res) => {
-  validateProduct(req.body);
-  const { code, name, category_id, unit, brand, season, retail_price, wholesale_price, vip_price, cost_price,
-    min_stock, max_stock, remark, colors = [''], sizes = [''] } = req.body;
-  const id = tx(() => {
-    const info = db.prepare(`INSERT INTO products
-      (code, name, category_id, unit, brand, season, retail_price, wholesale_price, vip_price, cost_price, min_stock, max_stock, remark)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(code, name, Number(category_id) || 0, unit || '件', brand || '', season || '',
-        Number(retail_price) || 0, Number(wholesale_price) || 0, Number(vip_price) || 0, Number(cost_price) || 0,
-        Number(min_stock) || 0, Number(max_stock) || 0, remark || '');
-    const pid = info.lastInsertRowid;
-    const ins = db.prepare('INSERT INTO product_skus (product_id, color, size, barcode) VALUES (?,?,?,?)');
-    const cs = colors.length ? colors : [''];
-    const ss = sizes.length ? sizes : [''];
-    for (const c of cs) for (const s of ss) ins.run(pid, c, s, `${code}${c ? '-' + c : ''}${s ? '-' + s : ''}`);
-    return pid;
-  });
+  const id = tx(() => insertProduct(req.body));
+  logOp(req.user.id, '新增商品', `${req.body.code} ${req.body.name}`);
   res.json({ id });
+});
+
+// 批量导入: rows: [{货号,品名,分类,单位,零售价,批发价,大客户价,成本价,颜色(|分隔),尺码(|分隔)}]
+r.post('/import', permRequired('product'), (req, res) => {
+  const { rows } = req.body || {};
+  if (!Array.isArray(rows) || !rows.length) return res.status(400).json({ message: '没有可导入的数据' });
+  if (rows.length > 2000) return res.status(400).json({ message: '单次最多导入2000行' });
+  const result = tx(() => {
+    let created = 0, skipped = 0;
+    const errors = [];
+    const catCache = {};
+    for (const [i, row] of rows.entries()) {
+      const code = String(row['货号'] || '').trim();
+      const name = String(row['品名'] || '').trim();
+      if (!code || !name) { errors.push(`第${i + 2}行: 货号/品名缺失`); continue; }
+      if (db.prepare('SELECT id FROM products WHERE code=?').get(code)) { skipped++; continue; }
+      let categoryId = 0;
+      const catName = String(row['分类'] || '').trim();
+      if (catName) {
+        if (!(catName in catCache)) {
+          const exist = db.prepare('SELECT id FROM categories WHERE name=?').get(catName);
+          catCache[catName] = exist ? exist.id : db.prepare('INSERT INTO categories (name) VALUES (?)').run(catName).lastInsertRowid;
+        }
+        categoryId = catCache[catName];
+      }
+      const split = (v) => String(v || '').split(/[|/、,，]/).map((s) => s.trim()).filter(Boolean);
+      insertProduct({
+        code, name, category_id: categoryId, unit: row['单位'],
+        retail_price: row['零售价'], wholesale_price: row['批发价'], vip_price: row['大客户价'], cost_price: row['成本价'],
+        min_stock: row['库存下限'], remark: row['备注'],
+        colors: split(row['颜色']), sizes: split(row['尺码']),
+      });
+      created++;
+    }
+    if (errors.length && !created) throw Object.assign(new Error(errors.slice(0, 5).join('; ')), { status: 400 });
+    return { created, skipped, errors: errors.slice(0, 20) };
+  });
+  logOp(req.user.id, '导入商品', `成功${result.created} 跳过${result.skipped}`);
+  res.json(result);
 });
 
 // 编辑商品基础信息 + 增补SKU(不删除已有SKU,保护历史数据)
 r.put('/:id', permRequired('product'), (req, res) => {
   validateProduct(req.body);
   const { code, name, category_id, unit, brand, season, retail_price, wholesale_price, vip_price, cost_price,
-    min_stock, max_stock, remark, status, colors, sizes } = req.body;
+    min_stock, max_stock, remark, status, image, colors, sizes } = req.body;
   tx(() => {
     db.prepare(`UPDATE products SET code=?, name=?, category_id=?, unit=?, brand=?, season=?,
-      retail_price=?, wholesale_price=?, vip_price=?, cost_price=?, min_stock=?, max_stock=?, remark=?, status=? WHERE id=?`)
+      retail_price=?, wholesale_price=?, vip_price=?, cost_price=?, min_stock=?, max_stock=?, remark=?, status=?, image=? WHERE id=?`)
       .run(code, name, Number(category_id) || 0, unit || '件', brand || '', season || '',
         Number(retail_price) || 0, Number(wholesale_price) || 0, Number(vip_price) || 0, Number(cost_price) || 0,
-        Number(min_stock) || 0, Number(max_stock) || 0, remark || '', status ?? 1, req.params.id);
+        Number(min_stock) || 0, Number(max_stock) || 0, remark || '', status ?? 1, image || '', req.params.id);
     if (Array.isArray(colors) && Array.isArray(sizes)) {
       const ins = db.prepare('INSERT OR IGNORE INTO product_skus (product_id, color, size, barcode) VALUES (?,?,?,?)');
       const cs = colors.length ? colors : [''];

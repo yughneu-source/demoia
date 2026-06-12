@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Table, Input, DatePicker, Button, Space, Tag, Modal, Popconfirm, message } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import http from '../api/http';
-import { useTable, fmtMoney } from '../components/hooks';
+import { useTable, fmtMoney, downloadCsv } from '../components/hooks';
 import { OrderTicket } from './OrderForm.jsx';
 
 const META = {
@@ -40,6 +41,9 @@ export default function OrderList({ type }) {
         <DatePicker.RangePicker value={dates} onChange={setDates} />
         <Button type="primary" onClick={doSearch}>查询</Button>
         <Button onClick={() => navigate(meta.newPath)}>+ 新开单</Button>
+        <Button icon={<DownloadOutlined />} onClick={() => downloadCsv('/export/orders', {
+          type, start: dates?.[0]?.format('YYYY-MM-DD'), end: dates?.[1]?.format('YYYY-MM-DD'), _filename: meta.title,
+        })}>导出</Button>
         {data.sums && <span style={{ color: '#999' }}>有效单据合计: <b style={{ color: '#cf1322' }}>{fmtMoney(data.sums.amount)}</b> / {data.sums.qty} 件</span>}
       </Space>
       <Table

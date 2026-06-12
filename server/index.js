@@ -13,6 +13,8 @@ import orderRoutes from './routes/orders.js';
 import inventoryRoutes from './routes/inventory.js';
 import financeRoutes from './routes/finance.js';
 import reportRoutes from './routes/reports.js';
+import backorderRoutes from './routes/backorders.js';
+import exportRoutes from './routes/export.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -46,6 +48,8 @@ app.use('/api/orders', authRequired, orderRoutes);
 app.use('/api/inventory', authRequired, inventoryRoutes);
 app.use('/api/finance', authRequired, financeRoutes);
 app.use('/api/reports', authRequired, reportRoutes);
+app.use('/api/backorders', authRequired, backorderRoutes);
+app.use('/api/export', authRequired, exportRoutes);
 
 // 生产模式: 托管前端构建产物
 const dist = path.join(__dirname, '..', 'web', 'dist');

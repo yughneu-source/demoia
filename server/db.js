@@ -228,11 +228,39 @@ CREATE TABLE IF NOT EXISTS expenses (              -- 经营开支
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS backorders (            -- 欠货登记(客户要货但缺货)
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  backorder_no TEXT NOT NULL,
+  customer_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  sku_id INTEGER NOT NULL,
+  qty REAL NOT NULL,
+  price REAL NOT NULL DEFAULT 0,
+  user_id INTEGER NOT NULL,
+  remark TEXT DEFAULT '',
+  status INTEGER NOT NULL DEFAULT 1,        -- 1欠货中 2已交货 0已取消
+  deliver_order_no TEXT DEFAULT '',         -- 交货生成的销货单号
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  delivered_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS op_logs (               -- 操作日志
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_flows_sku ON stock_flows(sku_id, warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_orders_type ON biz_orders(type, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_items_order ON biz_order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_skus_product ON product_skus(product_id);
+CREATE INDEX IF NOT EXISTS idx_backorders ON backorders(status, customer_id);
 `);
+
+// 旧库升级: 商品图片列
+try { db.exec('ALTER TABLE products ADD COLUMN image TEXT DEFAULT \'\''); } catch { /* 列已存在 */ }
 
 // ---------- 通用辅助 ----------
 export function tx(fn) {
@@ -247,7 +275,7 @@ export function tx(fn) {
   }
 }
 
-const NO_PREFIX = { sale: 'XS', sale_return: 'XT', purchase: 'JH', purchase_return: 'CT', transfer: 'DB', stocktake: 'PD', receive: 'SK', pay: 'FK', expense: 'ZC' };
+const NO_PREFIX = { sale: 'XS', sale_return: 'XT', purchase: 'JH', purchase_return: 'CT', transfer: 'DB', stocktake: 'PD', receive: 'SK', pay: 'FK', expense: 'ZC', backorder: 'QH' };
 
 export function genNo(type) {
   const prefix = NO_PREFIX[type] || 'DJ';
@@ -259,10 +287,16 @@ export function genNo(type) {
                 SELECT transfer_no FROM transfers WHERE transfer_no LIKE ? UNION ALL
                 SELECT stocktake_no FROM stocktakes WHERE stocktake_no LIKE ? UNION ALL
                 SELECT payment_no FROM payments WHERE payment_no LIKE ? UNION ALL
-                SELECT expense_no FROM expenses WHERE expense_no LIKE ?
-                ORDER BY no DESC LIMIT 1`).get(like, like, like, like, like);
+                SELECT expense_no FROM expenses WHERE expense_no LIKE ? UNION ALL
+                SELECT backorder_no FROM backorders WHERE backorder_no LIKE ?
+                ORDER BY no DESC LIMIT 1`).get(like, like, like, like, like, like);
   const seq = row ? parseInt(row.no.split('-')[1], 10) + 1 : 1;
   return `${prefix}${ymd}-${String(seq).padStart(4, '0')}`;
+}
+
+// 操作日志
+export function logOp(userId, action, detail = '') {
+  db.prepare('INSERT INTO op_logs (user_id, action, detail) VALUES (?,?,?)').run(userId, action, String(detail).slice(0, 500));
 }
 
 // 库存变动并记流水, qtyChange 正为入库负为出库

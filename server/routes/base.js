@@ -79,6 +79,15 @@ for (const t of ['colors', 'sizes']) {
   });
 }
 
+// ---------- 操作日志 ----------
+r.get('/oplogs', permRequired('*'), (req, res) => {
+  const { page = 1, pageSize = 50 } = req.query;
+  const total = db.prepare('SELECT COUNT(*) c FROM op_logs').get().c;
+  const rows = db.prepare(`SELECT l.*, u.name AS user_name FROM op_logs l LEFT JOIN users u ON u.id=l.user_id
+    ORDER BY l.id DESC LIMIT ? OFFSET ?`).all(Number(pageSize), (Number(page) - 1) * Number(pageSize));
+  res.json({ total, rows });
+});
+
 // ---------- 员工管理 ----------
 r.get('/users', permRequired('*'), (req, res) => {
   res.json(db.prepare('SELECT id, username, name, phone, role, status, created_at FROM users ORDER BY id').all());

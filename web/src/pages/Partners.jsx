@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Table, Input, Button, Space, Tag, Modal, Form, Select, message, Drawer, Checkbox, Descriptions } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import http from '../api/http';
-import { useTable, fmtMoney, LEVELS } from '../components/hooks';
+import { useTable, fmtMoney, LEVELS, downloadCsv } from '../components/hooks';
 
 const META = {
   customers: { title: '客户管理', name: '客户', debtLabel: '欠款(应收)', stmtTypes: { sale: '销货', sale_return: '销售退货', receive: '收款' } },
@@ -40,6 +41,7 @@ export default function Partners({ kind }) {
         <Checkbox checked={hasDebt} onChange={(e) => setHasDebt(e.target.checked)}>仅看有欠款</Checkbox>
         <Button type="primary" onClick={() => search({ keyword, has_debt: hasDebt ? '1' : undefined })}>查询</Button>
         <Button onClick={() => { form.resetFields(); setEditing({}); }}>+ 新增{meta.name}</Button>
+        <Button icon={<DownloadOutlined />} onClick={() => downloadCsv(`/export/${kind}`, { _filename: meta.title })}>导出</Button>
         <span style={{ color: '#999' }}>{meta.debtLabel}合计: <b style={{ color: '#fa8c16' }}>{fmtMoney(data.sumDebt)}</b></span>
       </Space>
       <Table
