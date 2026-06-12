@@ -1,0 +1,14 @@
+{
+  "name": "shengyitong",
+  "version": "1.0.0",
+  "private": true,
+  "description": "生意通 - 批发零售进销存管理系统",
+  "scripts": {
+    "setup": "npm --prefix server install && npm --prefix web install",
+    "seed": "node server/seed.js",
+    "dev:server": "node server/index.js",
+    "dev:web": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "start": "npm run build && node server/index.js"
+  }
+}
